@@ -1,0 +1,477 @@
+
+\documentclass{lipics-v2021-Supra}
+
+% Packages not provided by LIPIcs
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{booktabs}
+\usepackage{enumitem}
+
+% Custom algorithmic keywords
+\algnewcommand\Upon[1]{\item[\textbf{upon} #1]}
+\algnewcommand\EndUpon{}
+\algrenewcommand\algorithmicloop{\textbf{repeat}}
+\algtext{EndLoop}{}
+
+\newcommand{\nibesh}[1]{{\footnotesize{\color{blue} [Nibesh:  #1]}}}
+\newcommand{\raghavendra}[1]{{\footnotesize{\color{orange} [Raghavendra:  #1]}}}
+
+% ── LIPIcs metadata ──────────────────────────────────────────────────────────
+\title{MicroChain: Inheriting L1 Security for High-Performance L2 Chains via AnchorClan Sampling}
+\titlerunning{MicroChain: L1 Security for L2 Chains via AnchorClan Sampling}
+
+\author{ }{Supra Research}{}{}{}
+
+\authorrunning{Supra Research}
+\Copyright{Supra}
+
+\ccsdesc[500]{Networks~Protocol design and evaluation}
+\ccsdesc[300]{Security and privacy~Distributed systems security}
+\nolinenumbers
+\setcounter{secnumdepth}{3}  % suppress paragraph-level numbering
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We present \emph{MicroChain}, an architecture for high-performance Layer-2 (L2) blockchains that inherit the security guarantees of an underlying Layer-1 (L1) blockchain. The core mechanism is the \emph{AnchorClan}: a sampled committee of L1 nodes that provides data availability (DA) and execution correctness guarantees for L2 blocks, anchoring them to L1 via on-chain certificates.
+
+MicroChain is particularly suited for \emph{application-specific chains} (appchains) where low-latency optimistic finality is the primary design objective. Typical deployments include perpetual decentralised exchanges (PerpDex), where millisecond-scale order matching and position settlement demand throughput and extremely low latencies.
+
+We precisely characterize what a malicious batch relayer, who relays L2 blocks to AnchorClan, and a malicious L2 network can and cannot do. We demonstrate that the canonical L2 chain is fully determined by L1 state. We also describe a seamless checkpoint-based handover protocol for rotating AnchorClan membership.
+
+\end{abstract}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Introduction}
+\label{sec:intro}
+
+High-throughput blockchains frequently deploy a two-layer architecture: a \emph{Layer-1} (L1) chain offering strong, permissionless decentralised Byzantine Fault Tolerant (BFT) consensus with high economic security, and a \emph{Layer-2} (L2) chain optimized for throughput and latency---often by co-locating nodes, pipelining execution, or relaxing intra-layer consensus. The central open question is:
+
+\begin{quote}
+\emph{How can an L2 chain inherit the security of L1?}
+\end{quote}
+
+Existing approaches each make specific trade-offs in latency, computation, and trust assumptions.
+
+\begin{description}
+\item[Optimistic roll-ups.]
+Optimistic roll-ups (e.g., Arbitrum, Optimism) post transaction data and claimed state roots to L1, optimistically assuming all submissions are valid. Correctness is enforced lazily: any observer may submit a \emph{fraud proof} disputing an invalid state transition within a fixed \emph{challenge window}---currently seven days on Ethereum-based deployments. Until this window expires, the posted state root cannot be treated as final, forcing users and protocols to wait up to a week before withdrawing assets to L1 or treating settlement as irreversible. The model also requires an \emph{honest verifier assumption}: at least one party must be actively watching every batch and be capable of submitting a timely fraud proof.
+
+\item[ZK roll-ups.]
+ZK roll-ups (e.g., zkSync Era, Polygon zkEVM, Scroll, StarkNet) accompany each batch with a succinct cryptographic validity proof---a zk-SNARK or zk-STARK---that L1 verifies on-chain, enabling immediate finality upon proof acceptance with no challenge window. However, this approach carries a steep engineering cost: \emph{every operation} that the L2 VM can execute must be expressible as arithmetic constraints in a ZK circuit. Encoding full EVM semantics in this way is extraordinarily complex to design, implement, and audit, and proof generation itself is computationally intensive, typically requiring specialised hardware (GPUs or FPGAs) and introducing latency of seconds to minutes per batch. For the EVM specifically, the broader blockchain community has produced several mature, well-tested, and open-source zkEVM implementations---Polygon zkEVM, zkSync Era, and Scroll among them---representing years of accumulated engineering effort that are now production-deployed and publicly audited. However, for other virtual machines such as the MoveVM (used by Aptos and Sui), no comparable established and well-tested ZK circuit library currently exists, making ZK roll-up adoption substantially harder for non-EVM ecosystems and creating a significant barrier for appchains built on alternative VMs.
+
+\item[State channels.]
+State channels and payment channels avoid on-chain execution by routing repeated interactions off-chain between a fixed set of pre-funded participants. While they offer near-zero latency for bilateral exchanges, they require liquidity to be locked upfront, do not generalise easily beyond the pre-agreed channel logic, and are impractical for open-participation appchains where the set of counterparties changes dynamically.
+\end{description}
+
+MicroChain addresses these limitations through a committee-sampling approach that avoids challenge windows, imposes no ZK engineering burden, and remains agnostic to the L2 execution protocol. By anchoring L2 state to L1 via threshold-signed certificates, it makes the canonical L2 chain a deterministic function of publicly verifiable L1 state, inheriting L1 security without a separate BFT round on L2. The design is described in Section~\ref{sec:microchain}.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{MicroChain}
+\label{sec:microchain}
+
+MicroChain takes a committee-sampling approach: a subset of L1 nodes, called the \emph{AnchorClan}, acts as a bridge between L2 and L1 by attesting to data availability and execution correctness. Their signed certificates are posted to a smart contract on L1, making the canonical L2 chain a deterministic function of publicly verifiable L1 state. The high-level steps are as follows.
+
+\begin{enumerate}[noitemsep]
+    \item \textbf{Batch assembly and dissemination.} A \emph{Batch Relayer} buffers L2 blocks, assembles them into numbered batches with explicit parent hashes, and multicasts each batch to the AnchorClan.
+    \item \textbf{Attestation and re-execution.} AnchorClan nodes---already staked on L1---verify block Commit QCs, attest to data availability, and independently re-execute each batch, producing $\mathsf{DA\text{-}QC}$ and $\mathsf{EXEC\text{-}QC}$ certificates respectively.
+    \item \textbf{L1 anchoring.} The Batch Relayer submits the $\mathsf{DA\text{-}QC}$ to a MicroChain smart contract on L1, which accepts it only if the batch extends the certified tip of the batch chain. Any fork attempt is rejected at this step, and all AnchorClan nodes converge to the L1-certified state via continuous monitoring of the smart contract. L2 transactions reach \emph{data-availability finality} upon $\mathsf{DA\text{-}QC}$ posting and \emph{full execution finality} upon $\mathsf{EXEC\text{-}QC}$ posting, both inheriting L1 economic security without requiring a separate BFT consensus round on L2.
+\end{enumerate}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\textwidth]{microchain_arch.pdf}
+  \caption{MicroChain architecture}
+  \label{fig:arch}
+\end{figure}
+
+AnchorClan nodes receive supplemental rewards for performing attestation and re-execution duties, and are subject to slashing for protocol violations. To distribute participation equitably across the full validator set, AnchorClan membership is periodically refreshed by re-sampling uniformly at random from the L1 tribe $\mathcal{T}$.
+
+MicroChain is agnostic to the L2 execution layer's internal protocol. The L2 may employ a centralised (rollup-style) sequencer, a crash-fault-tolerant consensus protocol, or a full Byzantine-fault-tolerant protocol. This choice governs only the degree of security offered during the optimistic phase; full finality is unconditionally anchored to L1 and independent of any L2 internal agreement mechanism.
+
+\subsection*{Finality Guarantees}
+
+Every L2 transaction $t$ traverses three finality stages of increasing strength, each grounded in a progressively stronger trust anchor.
+
+\begin{description}[noitemsep]
+    \item[Optimistic finality.] Transaction $t$ is confirmed within L2 by the L2 consensus mechanism, producing a Commit QC or L2 sequencer signature over the L2 block containing $t$. This finality rests entirely on the L2 network behaving correctly and carries no L1 security guarantee; it is suitable for low-value, latency-sensitive operations where L2-level trust suffices.
+
+    \item[Full finality of ordering and data availability.] The batch $B$ containing $t$ receives a $\mathsf{DA\text{-}QC}$ from the AnchorClan, which is posted to the L1 MicroChain smart contract. At this point the position of $t$ in the canonical batch chain is irreversibly anchored to L1: the ordering of $t$ within the global transaction history is settled under L1 economic security, regardless of any subsequent L2 behaviour.
+
+    \item[Full execution finality.] The batch $B$ containing $t$ receives an $\mathsf{EXEC\text{-}QC}$ from the AnchorClan, which is posted to the L1 MicroChain smart contract. At this point the post-state produced by executing $t$ is anchored to L1. This is the strongest guarantee and is the prerequisite for trustless cross-chain operations---such as bridge redemptions---that depend on the correctness of $t$'s effects.
+\end{description}
+
+\subsection*{Advantages}
+
+\begin{description}[noitemsep]
+    \item[No challenge window.] Unlike optimistic rollups, MicroChain reaches full DA finality as soon as the $\mathsf{DA\text{-}QC}$ is posted to L1; there is no delay period during which the state root remains contestable.
+
+    \item[VM agnosticism.] Correctness is attested by re-execution rather than by a ZK circuit, so MicroChain imposes no constraint on the L2 virtual machine and is equally applicable to EVM, MoveVM, or any custom execution environment without specialised circuit engineering.
+
+    \item[Protocol agnosticism.] The L2 network may use any internal consensus mechanism---from a centralised sequencer to full BFT---without affecting the L1-anchored safety guarantees.
+
+    \item[Leverages existing L1 stake.] AnchorClan members are drawn from the L1 validator set, requiring no separate staking regime, bonding period, or validator onboarding.
+\end{description}
+
+\subsection*{Disadvantages}
+\begin{description}[noitemsep]
+    \item[Simple-majority trust for execution.] The $\mathsf{EXEC\text{-}QC}$ provides a majority-attestation guarantee rather than a cryptographic validity proof. A Byzantine-majority AnchorClan could certify an incorrect post-state root, though it cannot fork the canonical chain (Theorem~\ref{thm:uniqueness}). 
+
+    \item[Liveness dependency on the Batch Relayer.] A faulty or malicious Batch Relayer can stall the batch chain. Inactivity is detectable via L1 monitoring and triggers an automated rotation, but a liveness gap of up to $\Delta_{\mathsf{L1}}$ L1 blocks (described in later sections) is unavoidable before intervention.
+
+    \item[Re-execution overhead.] Every AnchorClan member must independently re-execute every batch, placing a computational burden on L1 validators proportional to L2 transaction volume.
+\end{description}
+
+\subsection*{Bridging to and from MicroChain}
+
+The \emph{bridging problem} is to enable a party on one chain to trustlessly redeem the outcome of a transaction executed on the other. In MicroChain, both bridging directions route exclusively through L1, which serves as the single source of truth for the canonical L2 state. This is feasible precisely because every batch is anchored on L1 with an $\mathsf{EXEC\text{-}QC}$ attesting to its post-state root: any party can construct a cryptographic inclusion proof against this certified root and have it verified by the L1 bridge contract, without placing any additional trust in the L2 network. Because the batch formation function---which maps a contiguous sequence of L2 blocks to a batch---is deterministic and publicly known, any observer can independently determine which batch contains a given L2 transaction and assemble the requisite inclusion proof.
+
+\paragraph{MicroChain to L1.}
+
+\begin{enumerate}[noitemsep]
+    \item The user submits a transaction $t$ containing a bridge request to MicroChain; the bridge smart contract emits a corresponding event $e$.
+    \item The Relayer observes $e$ and constructs inclusion proofs for both $t$ and $e$ against the post-state root of the batch $B$ whose execution produced $e$.
+    \item The Relayer waits until $t$ reaches full finality, i.e., until a valid $\mathsf{EXEC\text{-}QC}(B)$ signed by a quorum of AnchorClan members is posted to the L1 MicroChain smart contract.
+    \item The Relayer submits a redemption transaction $t'$ to L1, supplying the inclusion proofs and the $\mathsf{EXEC\text{-}QC}(B)$; the L1 bridge contract verifies the proofs against the AnchorClan-attested state root and, on success, fulfils the bridge request.
+\end{enumerate}
+
+
+\paragraph{L1 to MicroChain.}
+
+\begin{enumerate}[noitemsep]
+    \item The user submits a transaction $t$ to the bridge smart contract on L1; the contract emits a corresponding event $e$.
+    \item The Relayer observes $e$ and constructs inclusion proofs for both $t$ and $e$ against the post-state root of the L1 block $\ell$ containing $t$.
+    \item The Relayer submits a redemption transaction $t'$ to MicroChain, supplying the inclusion proofs; the L2 bridge contract verifies them against the L1 state root of $\ell$. Upon verification, $t'$ is optimistically finalised on MicroChain and reaches full finality once anchored to L1, at which point the bridge request is fulfilled.
+\end{enumerate}
+
+Both bridging directions depend on an invariant: the L1 validator set's aggregate verifying key is registered on the MicroChain bridge contract on L2, and the AnchorClan's aggregate verifying key (and not L2's verifying key) is registered on the L1 MicroChain smart contract. 
+% ─────────────────────────────────────────────────────────────────────────────
+\section{System Model}
+\label{sec:model}
+
+We first fix the fundamental notions of node correctness and the three network abstractions used throughout this work.
+
+\begin{description}[noitemsep]
+    \item[Correct node.] A node is \emph{correct} if it faithfully executes the prescribed protocol: it sends the messages it is supposed to send, processes incoming messages as specified, and does not deviate from its role in any way. A correct node is always online and does not send conflicting messages, forge signatures, or collude.
+
+    \item[Byzantine node.] A node is \emph{Byzantine} if it may deviate arbitrarily from the protocol. A Byzantine node may remain silent, send contradictory or malformed messages to different peers, forge identities it controls, or collude with other Byzantine nodes to mount coordinated attacks. We place no restriction on Byzantine behavior beyond what is computationally infeasible (e.g., forging cryptographic signatures).
+\end{description}
+
+With these primitives, we define three nested network abstractions that form the backbone of the Supra protocol hierarchy.
+
+\begin{description}[noitemsep]
+    \item[Tribe.] A \emph{tribe} $\mathcal{T}$ is a set of $n$ nodes in which at least a \emph{supermajority} are correct: at most $f_{\mathcal{T}} = \lfloor(n-1)/3\rfloor$ nodes may be Byzantine. Equivalently, at any point in time, more than $\tfrac{2}{3}$ of the tribe is correct. This threshold is the minimum required to tolerate Byzantine faults in standard BFT protocols.
+
+    \item[Clan.] A \emph{clan} $\mathcal{C}$ is a set of $m$ nodes in which at least a \emph{simple majority} are correct: at most $f_{\mathcal{C}} = \lfloor(m-1)/2\rfloor$ nodes may be Byzantine. Equivalently, more than $\tfrac{1}{2}$ of the clan is correct at all times.
+
+    \item[Family.] A \emph{family} $\mathcal{F}$ is a set of nodes in which \emph{at least one} node is correct.
+\end{description}
+
+
+\paragraph{L1 chain.}
+L1 is a BFT blockchain whose validator set is organized as a tribe $\mathcal{T}$. Validators may lock economic stake (proof-of-stake), in which case the stake underwrites L1 security and is subject to slashing for any provable misbehavior; or L1 may derive its security from cumulative computational work (proof-of-work).
+
+\paragraph{L2 chain.}
+L2 is a blockchain optimized for peak performance. Nodes may be co-located to minimize network latency. L2 may operate in one of three modes: (i)~\emph{sequencer-based}, where a single designated node orders and produces all blocks; (ii)~\emph{CFT (Crash Fault Tolerant)}, where a replicated state machine tolerates crash faults among a minority of nodes; or (iii)~\emph{BFT}, where the L2 network runs a full Byzantine-fault-tolerant consensus protocol. In each case L2 blocks carry \emph{Commit QCs}: in sequencer mode a Commit QC is simply the sequencer's signature; in CFT or BFT mode it is the specific quorum certificate produced by the respective consensus protocol. Regardless of its internal mechanism, L2 security ultimately rests on L1: the AnchorClan anchors data availability and execution correctness to L1, so the canonical L2 state inherits the full security guarantees of the underlying L1 chain.
+
+\medskip
+
+Let $\mathcal{B} = \{b_1, b_2, \ldots\}$ denote the sequence of L2 blocks, where $b_i.\mathsf{hash}$ is the cryptographic hash of block $b_i$ and $b_i.\mathsf{parent} = b_{i-1}.\mathsf{hash}$. A \emph{batch} $B_i = [b_s, \ldots, b_e]$ is a contiguous subsequence of L2 blocks. The \emph{batch chain} is the sequence $B_1 \to B_2 \to \cdots$ where each batch extends the previous. We define two types of quorum certificates produced by the AnchorClan:
+
+\begin{itemize}[noitemsep]
+    \item $\mathsf{DA\text{-}QC}(B)$: a threshold signature by a quorum of AnchorClan members over the hash of $B$, attesting that the data of $B$ has been received and stored.
+    \item $\mathsf{EXEC\text{-}QC}(B)$: a threshold signature by a quorum of AnchorClan members over the post-state root $r$ of $B$, attesting that $B$ was correctly executed.
+\end{itemize}
+
+\begin{definition}[Batch Relayer]
+\label{def:batchrelayer}
+The \emph{Batch Relayer} is the node that links the L2 chain to the L1 chain. It aggregates L2 blocks into batches, disseminates batches to the AnchorClan, collects their quorum certificates, and submits those certificates to the L1 MicroChain smart contract. Any node may serve as a Batch Relayer: an L2 node, an L1 node, or an external relay node. If the Batch Relayer is simultaneously an AnchorClan member, one network hop from the L2 network to the AnchorClan is eliminated, reducing end-to-end batch latency.
+\end{definition}
+
+\begin{definition}[AnchorClan]
+\label{def:anchorclan}
+The \emph{AnchorClan} $\mathcal{A}$ is a clan sampled uniformly at random from the L1 tribe $\mathcal{T}$. Each member of $\mathcal{A}$ simultaneously participates in L1 consensus and in the MicroChain protocol. The AnchorClan is responsible for:
+\begin{enumerate}[noitemsep]
+    \item Maintaining the canonical L2 batch chain.
+    \item Providing data availability guarantees for each batch.
+    \item Re-executing L2 batches to verify state transitions.
+    \item Publishing $\mathsf{DA\text{-}QC}$ and $\mathsf{EXEC\text{-}QC}$ certificates on L1.
+\end{enumerate}
+The AnchorClan's correctness condition is that more than half its members are correct. When sampled uniformly at random from an L1 tribe of sufficient size, this condition holds with high probability; concrete probabilities for representative tribe and clan sizes are given in Table~\ref{tab:prob}.
+\end{definition}
+
+\paragraph{Security inheritance.}
+Because AnchorClan members are L1 validators, their stake and slashing conditions are governed by L1. Any equivocation or invalid attestation by an AnchorClan member is a slashable offense on L1, directly tying L2 safety to L1 economic security.
+
+\paragraph{Canonical chain rule.}
+The canonical L2 chain is defined as the one whose $\mathsf{DA\text{-}QC}$ chain is recorded on the L1 MicroChain smart contract. When L1 is a public blockchain, this rule is publicly and permissionlessly verifiable by any observer, providing an objective fork-choice without requiring any L2-side consensus.
+
+\subsection*{Sampling Analysis}
+A key property of sampling a clan from a tribe is that the hypergeometric distribution---sampling \emph{without} replacement---concentrates more tightly around the population mean than the binomial distribution (sampling with replacement). Concretely, if a size-$k$ AnchorClan is sampled from a tribe of $n$ nodes with at most $f_{T} = \lfloor(n-1)/3\rfloor$ Byzantine faults, the probability that the sampled clan retains a simple honest majority is:
+
+\begin{equation}
+P[\text{clan valid}] = \sum_{i=0}^{\lfloor(k-1)/2\rfloor}
+  \frac{\dbinom{f_T}{i}\dbinom{n-f_T}{k-i}}{\dbinom{n}{k}}.
+\label{eq:hyper}
+\end{equation}
+
+For $n=100$ and $f_{\mathcal{T}}=33$ (the maximum Byzantine count in a tribe), Table~\ref{tab:prob} reports $P[\text{clan valid}]$ for AnchorClan sizes of practical interest. The values for $k \in \{11, 21\}$ are computed exactly from~\eqref{eq:hyper}; those for $k \in \{31, 41\}$ use the normal approximation to the hypergeometric (finite-population correction applied).
+
+\begin{table}[h]
+\centering
+\caption{AnchorClan validity probability for $n=100$, $f_T=33$.}
+\label{tab:prob}
+\smallskip
+\begin{tabular}{cr}
+\toprule
+Clan size $k$ & $P[\text{valid}]$ \\
+\midrule
+11 & $\approx 89.6\%$ \\
+21 & $\approx 96.7\%$ \\
+31 & $\approx 99.2\%$ \\
+41 & $\approx 99.9\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\subsection*{Threat Model}
+\label{sec:threat}
+
+MicroChain considers the following two adversarial threats.
+
+\begin{description}
+
+    \item [Byzantine L2.] We treat the entire L2 network as potentially Byzantine. The L2 block proposer, its nodes, and the block-production pipeline may behave arbitrarily: they may censor transactions, produce equivocating blocks, stall, or collude with the Batch Relayer. Safety of the canonical chain is guaranteed regardless of L2 behavior.
+
+    \item [Byzantine Batch Relayer.] The Batch Relayer may deviate from the protocol: it may withhold batches, forward inconsistent data to different AnchorClan members, or attempt to equivocate. Its influence is bounded by the correctness of the AnchorClan.
+
+\end{description}
+
+The following are \emph{correctness requirements}. First, we require that the AnchorClan $\mathcal{A}$ satisfies the simple-majority correctness condition of a clan: at most $\lfloor(|\mathcal{A}|-1)/2\rfloor$ of its members are Byzantine at any time. Second, we require that L1 operates correctly: the L1 tribe maintains supermajority correctness, and the MicroChain smart contract faithfully records and exposes $\mathsf{DA\text{-}QC}$ submissions. Attacks on L1 consensus itself are outside the scope of this work.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Batch Relayer Algorithm}
+\label{sec:batch_relayer}
+
+\begin{algorithm}[H]
+\caption{Batch Relayer}
+\label{alg:batch_relayer}
+\begin{algorithmic}[1]
+\State \textbf{state:} $\mathsf{tip} \leftarrow (\mathsf{num}{=}0,\ \mathsf{hash}{=}\mathsf{genesis\_hash})$
+\Loop
+  \State Receive L2 blocks; assemble batch $B$ from a contiguous sequence of L2 blocks using a publicly known deterministic batch formation function
+  \State $B.\mathsf{num} \leftarrow \mathsf{tip}.\mathsf{num} + 1$;\quad $B.\mathsf{parent\_hash} \leftarrow \mathsf{tip}.\mathsf{hash}$
+  \State $B.\mathsf{hash} \leftarrow \mathsf{Hash}(B.\mathsf{num},\ B.\mathsf{parent\_hash},\ \mathsf{blocks}(B))$
+  \State Multicast $(B.\mathsf{num},\ B.\mathsf{hash},\ B.\mathsf{parent\_hash},\ B)$ to AnchorClan $\mathcal{A}$
+  \State Collect DA votes $\{v_i^{\mathsf{DA}}\}_{i \in \mathcal{A}}$ from $\mathcal{A}$, each endorsing $(B.\mathsf{num},\ B.\mathsf{hash},\ B.\mathsf{parent\_hash})$
+  \State Aggregate $\mathsf{DA\text{-}QC}(B) \leftarrow \mathsf{Aggregate}(\{v_i^{\mathsf{DA}}\}_{i \in \mathcal{A}})$
+  \State Submit $\mathsf{tx}(B.\mathsf{num},\ B.\mathsf{hash},\ B.\mathsf{parent\_hash},\ \mathsf{DA\text{-}QC}(B))$ to L1 MicroChain smart contract
+  \State $\mathsf{tip} \leftarrow (B.\mathsf{num},\ B.\mathsf{hash})$
+  \State Collect EXEC votes $\{v_i^{\mathsf{EXEC}}\}_{i \in \mathcal{A}}$ from $\mathcal{A}$
+  \State Aggregate $\mathsf{EXEC\text{-}QC}(B) \leftarrow \mathsf{Aggregate}(\{v_i^{\mathsf{EXEC}}\})$
+  \State Submit $\mathsf{tx}(B.\mathsf{num},\ B.\mathsf{hash},\ \mathsf{EXEC\text{-}QC}(B))$ to L1 MicroChain smart contract
+\EndLoop
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{Smart contract invariant.}
+When the Batch Relayer submits $\mathsf{DA\text{-}QC}(B)$, the MicroChain smart contract accepts it only if $B.\mathsf{parent}$ matches the hash of the current canonical tip. This single check prevents batch-chain forks entirely at the L1 layer.
+
+Similarly, the smart contract accepts an $\mathsf{EXEC\text{-}QC}(B)$ only if the corresponding $\mathsf{DA\text{-}QC}(B)$ has already been recorded, ensuring that execution correctness is never certified for data that has not been made available.
+
+\subsection*{What a malicious Batch Relayer cannot do}
+
+\begin{description}[noitemsep]
+    \item[Transaction or block censorship.] If any L2 transaction or block is omitted, the hash of the affected L2 block changes, causing Commit QC verification to fail at every AnchorClan member. The omission is immediately detectable.
+
+    \item[Injecting invalid transactions.] Every AnchorClan node independently re-executes all transactions in a batch. An invalid transaction fails execution and its effects are discarded; the post-state computed by the AnchorClan therefore remains valid. Moreover, since all AnchorClan members arrive at the same post-state root, any deviation introduced by an invalid transaction is immediately detectable from the disagreement it would cause among EXEC votes.
+
+    \item[Equivocation.] The canonical chain is the one whose $\mathsf{DA\text{-}QC}$ is recorded on L1. The smart contract accepts only the first valid submission extending the current tip; conflicting proposals at the same height are rejected outright.
+\end{description}
+
+\subsection*{What a malicious Batch Relayer can do}
+
+\begin{description}[noitemsep]
+    \item[Batch withholding.] The Batch Relayer stops forwarding L2 blocks to AnchorClan, stalling the batch chain. This is a liveness fault, detected by the liveness monitoring mechanism (Section~\ref{sec:heartbeat}), which triggers a Batch Relayer rotation.
+
+    \item[Griefing via collusion.] A colluding Batch Relayer and subset of L2 nodes may present conflicting L2 block histories to different AnchorClan members, attempting to induce DA votes on divergent forks. However, as soon as any batch at a given L2 block height is pinned to the L1 contract, all AnchorClan nodes observe this and roll back to the canonical fork via the syncing protocol (Section~\ref{sec:sync}).
+\end{description}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{AnchorClan}
+\label{sec:anchorclan_algo}
+
+The \emph{AnchorClan} $\mathcal{A}$ is a committee of L1 validators sampled uniformly at random from the L1 tribe $\mathcal{T}$ (Definition~\ref{def:anchorclan}). Each member of $\mathcal{A}$ independently attests to the data availability and execution correctness of every L2 batch, and the resulting threshold-signed certificates are posted to the MicroChain smart contract on L1, anchoring the canonical L2 state to L1 economic security. 
+
+Each AnchorClan node $a \in \mathcal{A}$ maintains a local replica of the batch chain. Algorithm~\ref{alg:anchorclan} specifies the processing logic for each node.
+
+  
+\begin{algorithm}[H]
+\caption{AnchorClan Node}
+\label{alg:anchorclan}
+\begin{algorithmic}[1]
+\Upon{receiving $(B.\mathsf{num},\ B.\mathsf{hash},\ B.\mathsf{parent\_hash},\ B)$ from Batch Relayer:}
+  \State Verify $B.\mathsf{num} = \mathsf{local\_tip}.\mathsf{num} + 1$
+  \State Verify $B.\mathsf{parent\_hash} = \mathsf{local\_tip}.\mathsf{hash}$
+  \State Verify $B.\mathsf{hash} = \mathsf{Hash}(B.\mathsf{num},\ B.\mathsf{parent\_hash},\ \mathsf{blocks}(B))$
+  \For{each L2 block $b \in B$}
+    % \State Verify $b.\mathsf{hash} = \mathsf{Hash}(b.\mathsf{parent\_hash},\ \mathsf{txs}(b))$ \Comment{Block hash commits to all transactions}
+    \State Verify $b.\mathsf{parent\_hash} = b_{\mathsf{prev}}.\mathsf{hash}$ \Comment{Contiguous chain; no block skipped}
+    \State Verify $\mathsf{CommitQC}(b)$ \Comment{Block produced by L2 network}
+  \EndFor
+  \State Send DA vote $v^{\mathsf{DA}}$ for $B$ to Batch Relayer
+  \State $r \leftarrow \mathsf{Execute}(B)$ \Comment{Compute post-state root}
+  \State Send EXEC vote $v^{\mathsf{EXEC}} = \mathsf{Sign}(r)$ to Batch Relayer
+\EndUpon
+\end{algorithmic}
+\end{algorithm}
+
+\subsection*{Syncing Protocol}
+\label{sec:sync}
+Because AnchorClan members process and vote on each batch before the Batch Relayer submits the resulting DA-QC to L1, the local batch chain of every AnchorClan node is ahead of the chain recorded on the MicroChain smart contract. Consequently, the L1 contract always holds a prefix of the local batch chain maintained by AnchorClan nodes.
+
+The node must act only when the L1 canonical tip is \emph{not} an ancestor of its local chain tip. This condition signals equivocation: the Batch Relayer presented divergent batch histories to different AnchorClan members, causing some nodes to vote on and extend the wrong fork. The affected node recovers by querying any peer $a' \in \mathcal{A}$ that signed the $\mathsf{DA\text{-}QC}$ for the canonical tip, downloading the missing batches from $a'$, and re-executing them to rebuild the canonical chain.
+
+\begin{algorithm}[H]
+\caption{AnchorClan Syncing}
+\label{alg:sync}
+\begin{algorithmic}[1]
+\Loop
+  \State $\mathsf{canonical\_tip} \leftarrow$ read from L1 MicroChain contract
+  \If{$\mathsf{canonical\_tip} \notin \mathsf{local\_chain}$} \Comment{L1 tip absent from local chain: wrong fork}
+    \State Query peer(s) $a' \in \mathcal{A}$ that signed $\mathsf{DA\text{-}QC}(\mathsf{canonical\_tip})$
+    \State Download and re-execute batches from $a'$ up to $\mathsf{canonical\_tip}$
+    \State Replace local chain with the canonical chain
+  \EndIf
+\EndLoop
+\end{algorithmic}
+\end{algorithm}
+
+Correctness rests on two invariants: (i) the L1 contract is the single source of truth for the canonical chain; (ii) at least one AnchorClan node that signed any canonical $\mathsf{DA\text{-}QC}$ is correct and holds the corresponding batches, which follows directly from the clan's simple-majority assumption. Recovery is therefore always possible.
+
+\subsection*{Liveness Monitoring}
+\label{sec:heartbeat}
+
+Rather than relying on explicit heartbeat messages, MicroChain leverages the fact that every AnchorClan node is an L1 full node and therefore tracks L1 block production in real time. The MicroChain smart contract records the L1 block number at which the last $\mathsf{DA\text{-}QC}$ was posted. If this value has not advanced for a configurable threshold of $\Delta_{\mathsf{L1}}$ consecutive L1 blocks, the Batch Relayer is considered inactive. An on-chain automation (native to the L1 chain) or an off-chain keeper then submits a relayer-rotation transaction to the MicroChain smart contract, triggering a change in the designated Batch Relayer and, where necessary, initiating a rotation of the L2 validators.
+
+\subsection*{Byzantine Majority AnchorClan}
+\label{sec:byzantine_clan}
+
+Suppose more than half of the AnchorClan members are Byzantine. We characterise precisely what such an adversary can and cannot do.
+
+\paragraph{What \emph{cannot} be done.}
+\begin{description}[noitemsep]
+    \item[Fork the canonical chain.] The L1 MicroChain smart contract accepts a $\mathsf{DA\text{-}QC}$ only if it extends the current canonical tip. Because L1 totally orders all submitted transactions, at most one batch can be appended at any height, regardless of how many conflicting $\mathsf{DA\text{-}QC}$s a Byzantine majority might produce. Canonical chain uniqueness is therefore a property of L1, not of the AnchorClan (Theorem~\ref{thm:uniqueness}). Any AnchorClan member that signs two conflicting attestations over the same batch number is producing an equivocation that is detectable on-chain and constitutes a slashable offense on L1. The economic cost of equivocation is therefore borne by the Byzantine member directly.
+
+    \item[Rewrite or revoke finalized history.] Once a $\mathsf{DA\text{-}QC}$ or $\mathsf{EXEC\text{-}QC}$ is recorded on L1, it is protected by L1 finality. A Byzantine AnchorClan cannot alter or retract certificates that have already been accepted by the smart contract.
+\end{description}
+
+\paragraph{What \emph{can} be done.}
+\begin{description}[noitemsep]
+    \item[Certify an incorrect execution state root.] The $\mathsf{EXEC\text{-}QC}$ is a threshold signature over the post-state root; it carries no zero-knowledge validity proof. A Byzantine majority can sign an $\mathsf{EXEC\text{-}QC}$ over an incorrect root, causing the L1-anchored execution state to diverge from the true L2 computation. AnchorClan members may also collude with a Byzantine L2 network to jointly execute invalid transactions and certify the resulting fraudulent state. This is the principal trust assumption of MicroChain and the fundamental distinction from ZK roll-ups.
+
+    \item[Certify unavailable data.] A Byzantine majority can produce a $\mathsf{DA\text{-}QC}$ for a batch whose data it has not actually stored or shared. This is a data availability fraud: the canonical chain is extended, but the underlying batch data cannot be retrieved, preventing honest parties from re-executing or proving inclusion. Detection requires an honest minority that refuses to serve the data.
+
+    \item[Stall liveness.] By collectively refusing to vote on incoming batches, a Byzantine majority can prevent the formation of any new $\mathsf{DA\text{-}QC}$, halting progress of the batch chain. Liveness is restored only after AnchorClan rotation is triggered by the $\Delta_{\mathsf{L1}}$-block inactivity timeout (Section~\ref{sec:heartbeat}).
+\end{description}
+
+In summary, a Byzantine-majority AnchorClan is a \emph{safety threat for execution and data availability}, but it is \emph{not a threat to canonical chain uniqueness or to the integrity of already-finalized state}, both of which are protected by L1 unconditionally.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Fault Analysis of L2}
+\label{sec:bad_l2}
+
+Because the threat model (Section~\ref{sec:threat}, T1) treats the entire L2 as Byzantine, we enumerate what such an adversary can and cannot achieve.
+
+\subsection*{What a Byzantine L2 Can Do}
+
+\begin{description}[noitemsep]
+    \item[Transaction censorship.] The L2 block proposer may selectively drop user transactions, preventing them from appearing in any block. This is a liveness violation; it does not affect safety.
+
+    \item[Liveness stall.] L2 may stop producing blocks entirely. Inactivity is detected when no new $\mathsf{DA\text{-}QC}$ has been posted to the MicroChain smart contract for $\Delta_{\mathsf{L1}}$ consecutive L1 blocks, after which an on-chain automation or off-chain keeper triggers a proposer rotation or L2 validator change. From the perspective of the MicroChain smart contract on L1, this fault is indistinguishable from the Batch Relayer's batch-withholding fault (Section~\ref{sec:batch_relayer}): in both cases no new $\mathsf{DA\text{-}QC}$ is posted and the same $\Delta_{\mathsf{L1}}$-block timeout triggers corrective action.
+\end{description}
+
+\subsection*{What a Byzantine L2 Cannot Do}
+
+\begin{description}[noitemsep]
+    \item[Equivocation.] Even a fully Byzantine L2 network cannot produce two conflicting histories that both become canonical. Canonical status is exclusively determined by which $\mathsf{DA\text{-}QC}$ chain is recorded on L1. Once a batch is pinned, all AnchorClan members converge to it via the syncing protocol.
+\end{description}
+
+We now state the main safety theorem for MicroChain.
+
+\begin{theorem}[Canonical Chain Uniqueness]
+\label{thm:uniqueness}
+Assume \emph{(A1)} the L1 chain is safe---no two honest L1 nodes ever finalize conflicting blocks---and \emph{(A2)} a strict majority of AnchorClan $\mathcal{A}$ are correct nodes. Then: (i) at most one L2 batch chain is ever recorded as canonical in the MicroChain smart contract, regardless of the behavior of the L2 network or the Batch Relayer; and (ii) the canonical L2 batch chain is a deterministic function of L1 state.
+\end{theorem}
+
+% \begin{proof}
+% \textbf{Part (i): Canonical chain uniqueness.}
+% We proceed by induction on batch height $h \geq 1$.
+
+% \emph{Base case} ($h = 1$). The smart contract accepts a DA-QC for batch $B_1$ only if $B_1.\mathsf{parent\_hash}$ equals the predetermined genesis anchor, a constant embedded in the contract at deployment. By L1 safety (A1), once this first valid submission is included in an L1 block and finalized, the contract state records a unique hash $h_1 = B_1.\mathsf{hash}$. L1 safety guarantees a single canonical total order of L1 transactions; any subsequent submission at height 1 arrives after $h_1$ is already committed and is rejected.
+
+% \emph{Inductive step.} Suppose exactly one hash $h_{k-1}$ is recorded at height $k-1$. The smart contract accepts a DA-QC for height $k$ only if the candidate batch satisfies $B.\mathsf{parent\_hash} = h_{k-1}$. Because $h_{k-1}$ is uniquely fixed (inductive hypothesis) and immutable (A1), this constraint identifies a single acceptable parent. Among all concurrent submissions, L1's total transaction order (A1) designates a unique winner; the contract records its hash as $h_k$ and rejects every subsequent submission at height $k$. The uniqueness of $h_k$ then propagates to height $k+1$.
+
+% By induction, at most one hash is recorded at every height, so at most one batch chain can ever become canonical.
+
+% \textbf{Part (ii): Canonical chain as a function of L1 state.}
+% The MicroChain smart contract is an L1 contract whose state is entirely determined by the sequence of L1 transactions that have called it. Let $\sigma$ denote the finalized L1 state. Define $\mathsf{CanonicalChain}(\sigma)$ as the sequence of batches $(B_1, B_2, \ldots, B_k)$ for which the corresponding DA-QCs appear in $\sigma$ in increasing height order. This mapping is computable from $\sigma$ alone, without reference to any off-chain state. By L1 safety (A1), every honest party agrees on $\sigma$ and therefore computes the same $\mathsf{CanonicalChain}(\sigma)$.
+
+% \textbf{Remark on A2.}
+% Assumption A2 is not required for the uniqueness argument above; L1 safety alone prevents chain forking. Rather, A2 ensures that each recorded DA-QC attests to data genuinely made available to honest AnchorClan members and that each recorded EXEC-QC reflects a correctly computed post-state root. Without A2, a Byzantine-majority AnchorClan could certify a fraudulent state transition; it could not, however, produce two diverging canonical chains.
+% \end{proof}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Seamless Handover Protocol}
+\label{sec:handover}
+
+We now describe the handover procedure for rotating AnchorClan membership.
+
+\subsection*{Archiving}
+Over time, the complete L2 history grows without bound. We introduce an \emph{archive family} $\mathcal{F}$ responsible for storing the full history of the chain from genesis to the latest checkpoint, including the latest checkpoint state. Active participants---L2 nodes and AnchorClan members---store only the current state and the suffix of the chain since the latest checkpoint. This stratified storage model bounds the operational footprint of active nodes while preserving global auditability through $\mathcal{F}$.
+
+Archiving in this sense is a \emph{family problem}: as long as one node in $\mathcal{F}$ is correct and holds the data, it can serve as a recovery source. Any chain (L2 or otherwise) can be archived by delegating long-term storage to such a family.
+
+The handover protocol is governed by two pre-fixed transition points: an L2 \emph{checkpoint} and an L1 \emph{handover point}. Let $\mathcal{A}$ denote the outgoing clan and $\mathcal{A}'$ the incoming clan. The interval between the two points provides $\mathcal{A}'$ with a synchronization window---during which it downloads the checkpoint state, replays subsequent batches, and co-processes live batches alongside $\mathcal{A}$---so that the transition incurs no gap in attestation coverage.
+
+\subsection*{Two Pre-Fixed Transition Points}
+
+\begin{definition}[Checkpoint]
+A \emph{checkpoint} is a pre-fixed L2 block number $n_{\mathsf{ckpt}}$ (e.g., every $10{,}000$ L2 blocks). It marks the point from which the incoming AnchorClan $\mathcal{A}'$ begins to synchronize the batch chain.
+\end{definition}
+
+\begin{definition}[Handover Point]
+The \emph{handover point} is a pre-fixed L1 timestamp $t_{\mathsf{ho}}$. It marks the point at which the outgoing AnchorClan $\mathcal{A}$ retires and $\mathcal{A}'$ assumes full responsibility for the batch chain.
+\end{definition}
+
+The checkpoint always precedes the handover point. The interval between them---typically spanning days to weeks---is specifically allocated for the incoming AnchorClan $\mathcal{A}'$ to download the latest checkpoint state and replay all subsequent batches, bringing itself fully up to date before assuming responsibility. Handover points are spaced at the granularity of hours, enabling frequent stake refreshing and liveness rotation without disrupting batch-chain continuity.
+
+\begin{algorithm}[H]
+\caption{Seamless Handover}
+\label{alg:handover}
+\begin{algorithmic}[1]
+\State \textbf{At checkpoint block} $n_{\mathsf{ckpt}}$:
+\State \quad $\mathcal{A}'$ downloads latest checkpoint state from archive family $\mathcal{F}$
+\State \quad $\mathcal{A}'$ replays batches $[n_{\mathsf{ckpt}},\, \mathsf{latest}]$ to reconstruct current state
+\State \quad Batch Relayer begins multicasting each new batch to both $\mathcal{A}$ and $\mathcal{A}'$
+\State \quad $\mathcal{A}'$ co-processes incoming batches alongside $\mathcal{A}$ until $t_{\mathsf{ho}}$
+\State \textbf{At handover timestamp} $t_{\mathsf{ho}}$:
+\State \quad Batch Relayer multicasts exclusively to $\mathcal{A}'$
+\State \quad $\mathcal{A}$ stops signing DA and EXEC votes and is safely retired
+\State \quad $\mathcal{A}'$ becomes the sole active AnchorClan
+\State \quad Transition recorded in the L1 MicroChain smart contract
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{Overlap and non-overlap.}
+The protocol places no constraints on whether $\mathcal{A}$ and $\mathcal{A}'$ share members. A fully disjoint rotation is safe because $\mathcal{A}'$ syncs from L1-certified state; partial overlap can reduce synchronization latency further.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Conclusion}
+\label{sec:conclusion}
+
+MicroChain presents a minimalist architecture for high-performance L2 chains that inherit L1 security without running independent BFT consensus. The AnchorClan sampling mechanism bridges L1 stake and L2 data availability; the smart-contract canonical chain rule provides an objective, L1-anchored fork-choice; and the checkpoint-based handover protocol enables seamless AnchorClan rotation. The system provides unconditional safety against equivocation at both the L2 and Batch Relayer layers, with liveness risks limited to detectable and recoverable faults. MicroChain is a strong foundation for low-latency appchain deployments---including PerpDex and other high-frequency on-chain applications---where the overhead of a full intra-chain BFT stack is prohibitive.
+
+\end{document}

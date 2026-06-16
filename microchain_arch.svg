@@ -1,0 +1,223 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1150 720"
+     font-family="'Helvetica Neue', Arial, Helvetica, sans-serif">
+  <defs>
+    <marker id="ah-purple" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#7C3AED"/>
+    </marker>
+    <marker id="ah-green" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#15803D"/>
+    </marker>
+    <marker id="ah-orange" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#B45309"/>
+    </marker>
+    <marker id="ah-indigo" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#4338CA"/>
+    </marker>
+  </defs>
+
+  <!-- ════════════════════════════════════════════════════════ -->
+  <!-- L2 Band                                                  -->
+  <!-- ════════════════════════════════════════════════════════ -->
+  <rect x="12" y="12" width="1126" height="130" rx="14"
+        fill="#EEF2FF" stroke="#4338CA" stroke-width="2.5"/>
+  <text x="32" y="86" font-size="17" font-weight="bold" fill="#312E81">L2 Chain</text>
+
+  <!-- Block Bn -->
+  <rect x="122" y="28" width="88" height="62" rx="8" fill="#4F46E5"/>
+  <text x="144" y="63" font-size="18" font-weight="bold" fill="white">B</text>
+  <text x="162" y="76" font-size="11" fill="#C7D2FE">n</text>
+
+  <line x1="210" y1="59" x2="230" y2="59" stroke="#4338CA" stroke-width="2.5"
+        marker-end="url(#ah-indigo)"/>
+
+  <!-- Block Bn+1 -->
+  <rect x="230" y="28" width="96" height="62" rx="8" fill="#4F46E5"/>
+  <text x="252" y="63" font-size="18" font-weight="bold" fill="white">B</text>
+  <text x="270" y="76" font-size="11" fill="#C7D2FE">n+1</text>
+
+  <line x1="326" y1="59" x2="346" y2="59" stroke="#4338CA" stroke-width="2.5"
+        marker-end="url(#ah-indigo)"/>
+
+  <!-- Block Bn+2 -->
+  <rect x="346" y="28" width="96" height="62" rx="8" fill="#4F46E5"/>
+  <text x="368" y="63" font-size="18" font-weight="bold" fill="white">B</text>
+  <text x="386" y="76" font-size="11" fill="#C7D2FE">n+2</text>
+
+  <line x1="442" y1="59" x2="468" y2="59" stroke="#4338CA" stroke-width="2.5"
+        stroke-dasharray="5,3"/>
+  <text x="476" y="67" font-size="22" fill="#4338CA">···</text>
+
+  <text x="560" y="56" font-size="15" fill="#3730A3" font-style="italic">L2 block producers</text>
+  <text x="560" y="76" font-size="13" fill="#6366F1">centralised sequencer / CFT / BFT — protocol agnostic</text>
+
+  <!-- Arrow: L2 ➜ Batch Relayer -->
+  <line x1="166" y1="142" x2="166" y2="190" stroke="#6366F1" stroke-width="2.5"
+        marker-end="url(#ah-purple)"/>
+  <text x="174" y="170" font-size="13" fill="#4338CA">L2 blocks</text>
+
+  <!-- ════════════════════════════════════════════════════════ -->
+  <!-- Batch Relayer Box                                        -->
+  <!-- ════════════════════════════════════════════════════════ -->
+  <rect x="24" y="192" width="318" height="295" rx="13"
+        fill="#FAF5FF" stroke="#7C3AED" stroke-width="2.5"/>
+  <!-- Header -->
+  <rect x="24" y="192" width="318" height="48" rx="13" fill="#7C3AED"/>
+  <rect x="24" y="226" width="318" height="14" fill="#7C3AED"/>
+  <text x="183" y="226" text-anchor="middle" font-size="18" font-weight="bold"
+        fill="white">Batch Relayer</text>
+
+  <circle cx="46" cy="264" r="5" fill="#A78BFA"/>
+  <text x="60" y="269" font-size="14" fill="#4C1D95">assemble batch B from L2 blocks</text>
+  <circle cx="46" cy="294" r="5" fill="#A78BFA"/>
+  <text x="60" y="299" font-size="14" fill="#4C1D95">multicast B to AnchorClan</text>
+  <circle cx="46" cy="324" r="5" fill="#A78BFA"/>
+  <text x="60" y="329" font-size="14" fill="#4C1D95">collect DA + EXEC votes</text>
+  <circle cx="46" cy="354" r="5" fill="#A78BFA"/>
+  <text x="60" y="359" font-size="14" fill="#4C1D95">aggregate QC certificates</text>
+  <circle cx="46" cy="384" r="5" fill="#A78BFA"/>
+  <text x="60" y="389" font-size="14" fill="#4C1D95">submit QCs to L1 contract</text>
+
+  <!-- QC badges -->
+  <rect x="40" y="408" width="92" height="36" rx="11"
+        fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.5"/>
+  <text x="86" y="431" text-anchor="middle" font-size="14" font-weight="bold"
+        fill="#92400E">DA-QC</text>
+  <rect x="148" y="408" width="112" height="36" rx="11"
+        fill="#FFEDD5" stroke="#EA580C" stroke-width="1.5"/>
+  <text x="204" y="431" text-anchor="middle" font-size="14" font-weight="bold"
+        fill="#7C2D12">EXEC-QC</text>
+
+  <!-- ════════════════════════════════════════════════════════ -->
+  <!-- Arrows: Batch Relayer ↔ AnchorClan                      -->
+  <!-- ════════════════════════════════════════════════════════ -->
+  <!-- BR ➜ AC: multicast -->
+  <line x1="342" y1="280" x2="456" y2="280" stroke="#7C3AED" stroke-width="2.5"
+        marker-end="url(#ah-purple)"/>
+  <text x="399" y="268" text-anchor="middle" font-size="13" font-weight="bold"
+        fill="#5B21B6">multicast</text>
+  <text x="399" y="283" text-anchor="middle" font-size="13" font-weight="bold"
+        fill="#5B21B6">batch B</text>
+
+  <!-- AC ➜ BR: DA + EXEC votes -->
+  <line x1="456" y1="326" x2="342" y2="326" stroke="#15803D" stroke-width="2.5"
+        marker-end="url(#ah-green)"/>
+  <text x="399" y="345" text-anchor="middle" font-size="13" font-weight="bold"
+        fill="#14532D">DA + EXEC</text>
+  <text x="399" y="360" text-anchor="middle" font-size="13" font-weight="bold"
+        fill="#14532D">votes</text>
+
+  <!-- ════════════════════════════════════════════════════════ -->
+  <!-- AnchorClan Region                                        -->
+  <!-- ════════════════════════════════════════════════════════ -->
+  <rect x="456" y="180" width="682" height="315" rx="13"
+        fill="#F0FDF4" stroke="#15803D" stroke-width="2.5"/>
+  <!-- Header -->
+  <rect x="456" y="180" width="682" height="48" rx="13" fill="#15803D"/>
+  <rect x="456" y="214" width="682" height="14" fill="#15803D"/>
+  <text x="797" y="214" text-anchor="middle" font-size="18" font-weight="bold"
+        fill="white">AnchorClan  &#x1D49C;</text>
+  <text x="797" y="250" text-anchor="middle" font-size="14" fill="#14532D"
+        font-style="italic">sampled uniformly at random from L1 tribe &#x1D4AF;</text>
+
+  <!-- 5 L1 nodes  (cx: 516 648 780 912 1044, spacing 132, r=38/40) -->
+  <circle cx="516" cy="345" r="38" fill="#16A34A" stroke="#14532D" stroke-width="2"/>
+  <text x="516" y="342" text-anchor="middle" font-size="13" font-weight="bold" fill="white">L1</text>
+  <text x="516" y="358" text-anchor="middle" font-size="13" font-weight="bold" fill="white">node</text>
+
+  <circle cx="648" cy="323" r="38" fill="#16A34A" stroke="#14532D" stroke-width="2"/>
+  <text x="648" y="320" text-anchor="middle" font-size="13" font-weight="bold" fill="white">L1</text>
+  <text x="648" y="336" text-anchor="middle" font-size="13" font-weight="bold" fill="white">node</text>
+
+  <!-- centre node slightly darker -->
+  <circle cx="780" cy="350" r="40" fill="#166534" stroke="#14532D" stroke-width="2.5"/>
+  <text x="780" y="347" text-anchor="middle" font-size="13" font-weight="bold" fill="white">L1</text>
+  <text x="780" y="363" text-anchor="middle" font-size="13" font-weight="bold" fill="white">node</text>
+
+  <circle cx="912" cy="323" r="38" fill="#16A34A" stroke="#14532D" stroke-width="2"/>
+  <text x="912" y="320" text-anchor="middle" font-size="13" font-weight="bold" fill="white">L1</text>
+  <text x="912" y="336" text-anchor="middle" font-size="13" font-weight="bold" fill="white">node</text>
+
+  <circle cx="1044" cy="345" r="38" fill="#16A34A" stroke="#14532D" stroke-width="2"/>
+  <text x="1044" y="342" text-anchor="middle" font-size="13" font-weight="bold" fill="white">L1</text>
+  <text x="1044" y="358" text-anchor="middle" font-size="13" font-weight="bold" fill="white">node</text>
+
+  <!-- Dashed peer connections -->
+  <line x1="554" y1="338" x2="610" y2="329" stroke="#86EFAC" stroke-width="2" stroke-dasharray="5,3"/>
+  <line x1="686" y1="330" x2="740" y2="342" stroke="#86EFAC" stroke-width="2" stroke-dasharray="5,3"/>
+  <line x1="820" y1="342" x2="874" y2="330" stroke="#86EFAC" stroke-width="2" stroke-dasharray="5,3"/>
+  <line x1="950" y1="328" x2="1006" y2="338" stroke="#86EFAC" stroke-width="2" stroke-dasharray="5,3"/>
+
+  <!-- Action labels -->
+  <text x="797" y="425" text-anchor="middle" font-size="14" fill="#14532D">
+    verify CommitQC  &#xB7;  attest data availability  &#xB7;  re-execute batch
+  </text>
+
+  <!-- ════════════════════════════════════════════════════════ -->
+  <!-- Arrows: down to L1 band                                  -->
+  <!-- ════════════════════════════════════════════════════════ -->
+  <!-- BR ➜ L1 Smart Contract -->
+  <line x1="183" y1="487" x2="183" y2="548" stroke="#B45309" stroke-width="2.5"
+        marker-end="url(#ah-orange)"/>
+  <text x="192" y="519" font-size="13" font-weight="bold" fill="#92400E">DA-QC, EXEC-QC</text>
+
+  <!-- AnchorClan monitors L1 (dashed) -->
+  <line x1="780" y1="495" x2="780" y2="548" stroke="#15803D" stroke-width="2"
+        stroke-dasharray="6,4" marker-end="url(#ah-green)"/>
+  <text x="789" y="517" font-size="13" fill="#14532D">monitor</text>
+  <text x="789" y="534" font-size="13" fill="#14532D">canonical tip</text>
+
+  <!-- ════════════════════════════════════════════════════════ -->
+  <!-- L1 Band                                                  -->
+  <!-- ════════════════════════════════════════════════════════ -->
+  <rect x="12" y="550" width="1126" height="158" rx="14"
+        fill="#FFF7ED" stroke="#C2410C" stroke-width="2.5"/>
+
+  <!-- MicroChain Smart Contract -->
+  <rect x="30" y="568" width="318" height="124" rx="11"
+        fill="#FEE2E2" stroke="#DC2626" stroke-width="2"/>
+  <text x="189" y="592" text-anchor="middle" font-size="16" font-weight="bold"
+        fill="#7F1D1D">MicroChain Smart Contract</text>
+  <text x="189" y="614" text-anchor="middle" font-size="13" fill="#991B1B">
+    &#x2022; accepts DA-QC only if extends canonical tip</text>
+  <text x="189" y="634" text-anchor="middle" font-size="13" fill="#991B1B">
+    &#x2022; records EXEC-QC after DA-QC confirmed</text>
+  <text x="189" y="654" text-anchor="middle" font-size="13" fill="#991B1B">
+    &#x2022; canonical L2 state = f (L1 state)</text>
+
+  <!-- L1 chain -->
+  <text x="378" y="568" font-size="16" font-weight="bold" fill="#7C2D12">L1 Chain</text>
+
+  <rect x="378" y="576" width="84" height="58" rx="7" fill="#EA580C"/>
+  <text x="420" y="610" text-anchor="middle" font-size="14" font-weight="bold" fill="white">L1</text>
+  <line x1="462" y1="605" x2="482" y2="605" stroke="#C2410C" stroke-width="2.5"
+        marker-end="url(#ah-orange)"/>
+
+  <rect x="482" y="576" width="84" height="58" rx="7" fill="#EA580C"/>
+  <text x="524" y="610" text-anchor="middle" font-size="14" font-weight="bold" fill="white">L1</text>
+  <line x1="566" y1="605" x2="586" y2="605" stroke="#C2410C" stroke-width="2.5"
+        marker-end="url(#ah-orange)"/>
+
+  <rect x="586" y="576" width="84" height="58" rx="7" fill="#EA580C"/>
+  <text x="628" y="610" text-anchor="middle" font-size="14" font-weight="bold" fill="white">L1</text>
+  <line x1="670" y1="605" x2="698" y2="605" stroke="#C2410C" stroke-width="2.5"
+        stroke-dasharray="5,4"/>
+  <text x="710" y="613" font-size="24" fill="#EA580C">&#x22EF;</text>
+
+  <!-- QC anchored on L1 -->
+  <rect x="780" y="576" width="92" height="36" rx="11"
+        fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.5"/>
+  <text x="826" y="599" text-anchor="middle" font-size="14" font-weight="bold"
+        fill="#92400E">DA-QC</text>
+
+  <rect x="888" y="576" width="112" height="36" rx="11"
+        fill="#FFEDD5" stroke="#EA580C" stroke-width="1.5"/>
+  <text x="944" y="599" text-anchor="middle" font-size="14" font-weight="bold"
+        fill="#7C2D12">EXEC-QC</text>
+
+  <text x="863" y="682" text-anchor="middle" font-size="13" fill="#9A3412"
+        font-style="italic">anchored on L1  &#x27F6;  full L2 finality</text>
+</svg>
